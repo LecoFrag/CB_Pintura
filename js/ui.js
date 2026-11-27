@@ -33,33 +33,41 @@ function formatCurrency(val) {
 }
 
 function setPhase(phaseClass) {
-    document.body.className = phaseClass;
-    const bgVideo = document.getElementById('painting-bg-video');
-    if (bgVideo) {
-        if (phaseClass === 'phase-painting') {
-            bgVideo.play().catch(e => console.log('Video autoplay:', e));
-        } else {
-            bgVideo.pause();
+    document.body.classList.remove('phase-setup', 'phase-painting', 'phase-gallery', 'phase-results');
+    document.body.classList.add(phaseClass);
+
+    if (window.DeviceManager) {
+        window.DeviceManager.syncMediaForPhase(phaseClass);
+        if (window.DeviceManager.info.isMobile) {
+            window.scrollTo({ top: 0, behavior: 'instant' });
         }
-    }
-    const resultsVideo = document.getElementById('results-bg-video');
-    if (resultsVideo) {
-        if (phaseClass === 'phase-results') {
-            resultsVideo.play().catch(e => console.log('Results video autoplay:', e));
-        } else {
-            resultsVideo.pause();
+    } else {
+        const bgVideo = document.getElementById('painting-bg-video');
+        if (bgVideo) {
+            if (phaseClass === 'phase-painting') {
+                bgVideo.play().catch(e => console.log('Video autoplay:', e));
+            } else {
+                bgVideo.pause();
+            }
         }
-    }
-    const bgImg = document.getElementById('gallery-bg-image');
-    if (bgImg) {
-        bgImg.style.display = (phaseClass === 'phase-gallery') ? 'block' : 'none';
-    }
-    // Start music on first non-setup phase (plays for the rest of the game)
-    if (phaseClass !== 'phase-setup') {
-        const music = document.getElementById('bg-music');
-        if (music && music.paused) {
-            music.volume = 0.5;
-            music.play().catch(e => console.log('Music autoplay:', e));
+        const resultsVideo = document.getElementById('results-bg-video');
+        if (resultsVideo) {
+            if (phaseClass === 'phase-results') {
+                resultsVideo.play().catch(e => console.log('Results video autoplay:', e));
+            } else {
+                resultsVideo.pause();
+            }
+        }
+        const bgImg = document.getElementById('gallery-bg-image');
+        if (bgImg) {
+            bgImg.style.display = (phaseClass === 'phase-gallery') ? 'block' : 'none';
+        }
+        if (phaseClass !== 'phase-setup') {
+            const music = document.getElementById('bg-music');
+            if (music && music.paused) {
+                music.volume = 0.5;
+                music.play().catch(e => console.log('Music autoplay:', e));
+            }
         }
     }
 }
@@ -90,14 +98,16 @@ function initMuteButton() {
     }
 }
 
-// ── IMAGE MODAL ──────────────────────────────────────
+// ── IMAGE MODAL (UNIFIED LIGHTBOX) ───────────────────────
 function initImageModal() {
-    // Create modal element once
+    if (document.getElementById('painting-modal')) return;
+
     const modal = document.createElement('div');
     modal.id = 'painting-modal';
     modal.className = 'painting-modal';
     modal.innerHTML = `
         <div class="painting-modal-backdrop"></div>
+        <button type="button" class="painting-modal-close" id="painting-modal-close" aria-label="Fechar">&times;</button>
         <div class="painting-modal-content">
             <img id="painting-modal-img" src="" alt="">
             <div class="painting-modal-info">
@@ -109,15 +119,34 @@ function initImageModal() {
     `;
     document.body.appendChild(modal);
 
-    // Close on backdrop or Escape
-    modal.querySelector('.painting-modal-backdrop').addEventListener('click', () => closeModal());
+    // Close on backdrop, close button or Escape
+    modal.querySelector('.painting-modal-backdrop').addEventListener('click', closeModal);
+    document.getElementById('painting-modal-close').addEventListener('click', closeModal);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-    // Delegate click to all .zoomable-painting images in the whole document
+    // Delegate click to any zoomable painting image across all phases
     document.addEventListener('click', e => {
-        const img = e.target.closest('.zoomable-painting');
-        if (!img) return;
-        openModal(img.src, img.dataset.name || '', img.dataset.value || '', img.dataset.category || '');
+        const target = e.target;
+        if (!target || target.tagName.toLowerCase() !== 'img') return;
+
+        const parent = target.parentElement;
+        const isZoomable = target.classList.contains('zoomable-painting') || (parent && (
+            parent.classList.contains('gallery-frame') ||
+            parent.classList.contains('collection-thumb') ||
+            parent.classList.contains('unsold-item') ||
+            parent.classList.contains('painting-image-frame') ||
+            parent.classList.contains('history-item') ||
+            parent.classList.contains('trans-painting') ||
+            parent.classList.contains('bid-painting-img')
+        ));
+
+        if (!isZoomable) return;
+        openModal(
+            target.src,
+            target.dataset.name || target.alt || '',
+            target.dataset.value || '',
+            target.dataset.category || ''
+        );
     });
 }
 
@@ -213,6 +242,9 @@ function renderConfigScreen(onStart) {
 
     document.getElementById('config-form').addEventListener('submit', (e) => {
         e.preventDefault();
+        if (window.DeviceManager) {
+            window.DeviceManager.unlockMedia();
+        }
         const config = {
             maxCapacity: parseInt(document.getElementById('maxCapacity').value),
             exhibitionDays: parseInt(document.getElementById('exhibitionDays').value),
@@ -875,44 +907,4 @@ function renderPhaseTransition(fromPhase, toPhase, onContinue) {
         `;
 
     document.getElementById('btn-phase-continue').addEventListener('click', onContinue);
-}
-
-// ── GLOBAL IMAGE MODAL (LIGHTBOX) ─────────────────────────
-function initImageModal() {
-    const modalHTML = `
-        <div class="image-modal" id="image-lightbox">
-            <div class="image-modal-close" id="image-lightbox-close">&times;</div>
-            <img src="" id="image-lightbox-img" alt="Obra em Tela Cheia">
-        </div>
-    `;
-    document.body.insertAdjacentHTML('beforeend', modalHTML);
-
-    const modal = document.getElementById('image-lightbox');
-    const closeBtn = document.getElementById('image-lightbox-close');
-    const imgEl = document.getElementById('image-lightbox-img');
-
-    // Close handlers
-    closeBtn.addEventListener('click', () => modal.classList.remove('active'));
-    modal.addEventListener('click', (e) => {
-        if (e.target === modal) modal.classList.remove('active');
-    });
-
-    // Global click delegate for any image inside specific parent containers
-    document.addEventListener('click', (e) => {
-        if (e.target.tagName.toLowerCase() === 'img') {
-            const parent = e.target.parentElement;
-            if (
-                parent.classList.contains('gallery-frame') ||
-                parent.classList.contains('collection-thumb') ||
-                parent.classList.contains('unsold-item') ||
-                parent.classList.contains('painting-image-frame') ||
-                parent.classList.contains('history-item') ||
-                parent.classList.contains('trans-painting') ||
-                parent.classList.contains('bid-painting-img')
-            ) {
-                imgEl.src = e.target.src;
-                modal.classList.add('active');
-            }
-        }
-    });
 }
